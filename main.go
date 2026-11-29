@@ -114,9 +114,12 @@ func generateConfig() (*core.Config, error) {
 	if err != nil {
 		return nil, newError("invalid localPort:", *localPort).Base(err)
 	}
-	rport, err := strconv.ParseUint(*remotePort, 10, 32)
+	rport, err := net.PortFromString(*remotePort)
 	if err != nil {
 		return nil, newError("invalid remotePort:", *remotePort).Base(err)
+	}
+	if rport == 0 {
+		return nil, newError("invalid remotePort:", *remotePort)
 	}
 	outboundProxy := serial.ToTypedMessage(&freedom.Config{
 		DestinationOverride: &freedom.DestinationOverride{
@@ -131,6 +134,9 @@ func generateConfig() (*core.Config, error) {
 	var connectionReuse bool
 	switch *mode {
 	case "websocket":
+		if *mux < 0 || int64(*mux) > int64(^uint32(0)) {
+			return nil, newError("invalid mux:", *mux)
+		}
 		transportSettings = &websocket.Config{
 			Path: *path,
 			Header: []*websocket.Header{
@@ -165,6 +171,9 @@ func generateConfig() (*core.Config, error) {
 			ProtocolName: *mode,
 			Settings:     serial.ToTypedMessage(transportSettings),
 		}},
+	}
+	if *fwmark < 0 || int64(*fwmark) > int64(^uint32(0)) {
+		return nil, newError("invalid fwmark:", *fwmark)
 	}
 	if *fastOpen || *fwmark != 0 {
 		socketConfig := &internet.SocketConfig{}
@@ -277,7 +286,7 @@ func startV2Ray() (core.Server, error) {
 
 	opts, err := parseEnv()
 	if err != nil {
-		logWarn("failed to parse env options:", err)
+		return nil, newError("failed to parse env options").Base(err)
 	}
 	if opts != nil {
 		if c, b := opts.Get("mode"); b {
@@ -346,7 +355,9 @@ func startV2Ray() (core.Server, error) {
 			}
 		}
 
-		if _, b := opts.Get("fastOpen"); b {
+		if _, b := opts.Get("fast-open"); b {
+			*fastOpen = true
+		} else if _, b := opts.Get("fastOpen"); b {
 			*fastOpen = true
 		}
 

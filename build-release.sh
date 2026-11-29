@@ -1,16 +1,20 @@
 #!/bin/bash
-sum="sha1sum"
+set -Eeuo pipefail
+trap cleanup EXIT
 
-if ! hash sha1sum 2>/dev/null; then
-    if ! hash shasum 2>/dev/null; then
-        echo "I can't see 'sha1sum' or 'shasum'"
-        echo "Please install one of them!"
-        exit
-    fi
-    sum="shasum"
+if hash sha256sum 2>/dev/null; then
+    sum="sha256sum"
+elif hash shasum 2>/dev/null; then
+    sum="shasum -a 256"
+else
+    echo "I can't see 'sha256sum' or 'shasum'" >&2
+    echo "Please install one of them!" >&2
+    exit 1
 fi
 
-[[ -z $upx ]] && upx="echo pending"
+if [[ -z ${upx:-} ]]; then
+    upx="echo pending"
+fi
 if [[ $upx == "echo pending" ]] && hash upx 2>/dev/null; then
     upx="upx -9"
 fi
@@ -56,6 +60,11 @@ OSES=(linux darwin windows freebsd)
 ARCHS=(amd64 386)
 LDFLAGS="-X main.VERSION=v${VERSION_BASE} -s -w -buildid="
 
+cleanup() {
+    rm -f versioninfo_generated.json resource_*.syso
+}
+
+rm -rf bin
 mkdir bin
 
 for os in "${OSES[@]}"; do
@@ -78,11 +87,14 @@ done
 
 # ARM
 ARMS=(5 6 7)
+arm_binaries=()
 for v in "${ARMS[@]}"; do
-    env CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM="${v}" go build -v -trimpath -ldflags "${LDFLAGS}" -o "v2ray-plugin_linux_arm${v}"
+    arm_binary="v2ray-plugin_linux_arm${v}"
+    env CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM="${v}" go build -v -trimpath -ldflags "${LDFLAGS}" -o "${arm_binary}"
+    arm_binaries+=("${arm_binary}")
 done
-$upx v2ray-plugin_linux_arm* >/dev/null
-tar -zcf "bin/v2ray-plugin-linux-arm-v${VERSION_BASE}.tar.gz" v2ray-plugin_linux_arm*
+$upx "${arm_binaries[@]}" >/dev/null
+tar -zcf "bin/v2ray-plugin-linux-arm-v${VERSION_BASE}.tar.gz" "${arm_binaries[@]}"
 $sum "bin/v2ray-plugin-linux-arm-v${VERSION_BASE}.tar.gz"
 
 # ARM64 (ARMv8 or aarch64)
@@ -105,12 +117,15 @@ $sum "bin/v2ray-plugin-windows-arm64-v${VERSION_BASE}.tar.gz"
 
 # MIPS
 MIPSS=(mips mipsle)
+mips_binaries=()
 for v in "${MIPSS[@]}"; do
-    env CGO_ENABLED=0 GOOS=linux GOARCH="${v}" go build -v -trimpath -ldflags "${LDFLAGS}" -o "v2ray-plugin_linux_${v}"
-    env CGO_ENABLED=0 GOOS=linux GOARCH="${v}" GOMIPS=softfloat go build -ldflags "${LDFLAGS}" -o "v2ray-plugin_linux_${v}_sf"
+    mips_binary="v2ray-plugin_linux_${v}"
+    env CGO_ENABLED=0 GOOS=linux GOARCH="${v}" go build -v -trimpath -ldflags "${LDFLAGS}" -o "$mips_binary"
+    env CGO_ENABLED=0 GOOS=linux GOARCH="${v}" GOMIPS=softfloat go build -v -trimpath -ldflags "${LDFLAGS}" -o "${mips_binary}_sf"
+    mips_binaries+=("${mips_binary}" "${mips_binary}_sf")
 done
-$upx v2ray-plugin_linux_mips* >/dev/null
-tar -zcf "bin/v2ray-plugin-linux-mips-v${VERSION_BASE}.tar.gz" v2ray-plugin_linux_mips*
+$upx "${mips_binaries[@]}" >/dev/null
+tar -zcf "bin/v2ray-plugin-linux-mips-v${VERSION_BASE}.tar.gz" "${mips_binaries[@]}"
 $sum "bin/v2ray-plugin-linux-mips-v${VERSION_BASE}.tar.gz"
 
 # MIPS64
@@ -138,10 +153,3 @@ env CGO_ENABLED=0 GOOS=linux GOARCH=riscv64 go build -v -trimpath -ldflags "${LD
 $upx v2ray-plugin_linux_riscv64 >/dev/null
 tar -zcf "bin/v2ray-plugin-linux-riscv64-v${VERSION_BASE}.tar.gz" v2ray-plugin_linux_riscv64
 $sum "bin/v2ray-plugin-linux-riscv64-v${VERSION_BASE}.tar.gz"
-
-# Clean up generated files
-if [ -f "versioninfo_generated.json" ]; then
-    rm -f versioninfo_generated.json
-fi
-# Clean up generated .syso files
-rm -f resource_*.syso 2>/dev/null

@@ -1,3 +1,4 @@
+//go:build android
 // +build android
 
 package main
@@ -67,6 +68,7 @@ set_timeout(int sock)
 import "C"
 
 import (
+	"fmt"
 	"log"
 	"syscall"
 
@@ -93,16 +95,32 @@ func ControlOnConnSetup(network string, address string, s uintptr) error {
 		return err
 	}
 
-	C.ancil_send_fd(C.int(socket), C.int(fd))
+	sendResult, sendErr := C.ancil_send_fd(C.int(socket), C.int(fd))
+	if sendResult != 0 {
+		if sendErr != nil {
+			err = fmt.Errorf("failed to send fd %d for protection: %w", fd, sendErr)
+		} else {
+			err = fmt.Errorf("failed to send fd %d for protection", fd)
+		}
+		log.Println(err)
+		return err
+	}
 
-	dummy := []byte{1}
-	n, err := syscall.Read(socket, dummy)
+	response := []byte{1}
+	n, err := syscall.Read(socket, response)
 	if err != nil {
 		log.Println(err)
 		return err
 	}
 	if n != 1 {
-		log.Println("Failed to protect fd: ", fd)
+		err = fmt.Errorf("failed to protect fd %d: expected one response byte, got %d", fd, n)
+		log.Println(err)
+		return err
+	}
+	if response[0] != 0 {
+		err = fmt.Errorf("failed to protect fd %d: VPN service returned %d", fd, response[0])
+		log.Println(err)
+		return err
 	}
 
 	return nil
